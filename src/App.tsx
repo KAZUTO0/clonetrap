@@ -119,7 +119,7 @@ function App() {
         <p>
           <strong>CloneTrap</strong> · an independent hackathon prototype, not an official Neural Defend product.
         </p>
-        <p>Fictional clients · simulated NeuroCall signals · Audio Lab analysis by an open-source model when connected · illustrative economics.</p>
+        <p>Fictional clients · simulated NeuroCall signals · Audio Lab analysis by an open-source model running in your browser · illustrative economics.</p>
       </footer>
     </>
   );

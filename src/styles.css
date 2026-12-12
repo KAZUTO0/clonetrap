@@ -440,3 +440,5 @@ li.tone-warn { font-weight: 700; color: #8a5a00; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.segmented.small { grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
+.segmented.small button { padding: 8px; font-size: 13px; }
