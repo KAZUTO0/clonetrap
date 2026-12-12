@@ -181,4 +181,5 @@ Pushes to `main` run `.github/workflows/deploy.yml`, which installs, tests, buil
 ## Contributors
 [nitin](https://github.com/nitinx07-afk)
 [vaibhav](https://github.com/vbhavvmishrain-crypto)
+[krish](https://github.com/KrishSiwach223)
 
