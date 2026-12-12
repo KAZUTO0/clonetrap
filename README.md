@@ -2,6 +2,8 @@
 
 A responsive, interactive hackathon prototype for telecom fraud and risk teams. Experience a fictional sensitive SIM replacement call, replay it with a simulated voice-authenticity alert, and explore the business case using editable financial assumptions.
 
+**Live demo:** [kazuto0.github.io/clonetrap](https://kazuto0.github.io/clonetrap/)
+
 **This is an independent demonstration, not an official Neural Defend product or a live detection integration.** Every customer, call, incident, detection event, and financial result in the app is fictional or illustrative. NeuroCall is presented as an additional signal alongside existing authentication and agent judgment.
 
 ## Run locally
@@ -21,7 +23,7 @@ npm run build    # Type-check and create the production build in dist/
 npm run preview  # Serve the production build locally
 ```
 
-GitHub Actions runs installation, tests, and the production build on pushes and pull requests. It does not deploy the app.
+GitHub Actions runs installation, tests, and the production build on pushes and pull requests. The separate **Deploy to GitHub Pages** workflow publishes successful builds from `main` automatically.
 
 ## Three-minute demo
 
@@ -85,13 +87,15 @@ src/lib/impact.ts                   Financial calculations and currency formatti
 src/lib/*.test.ts                   Unit tests
 ```
 
-## Static deployment
+## Deployment
 
-Run `npm run build` and publish the **contents of `dist/`** to a static web host. Vite uses `base: './'`, so bundled asset URLs are relative and can work at a domain root or a repository subpath. There are no server routes or client-side path routes; navigation uses page anchors.
+The public app is hosted at [https://kazuto0.github.io/clonetrap/](https://kazuto0.github.io/clonetrap/). The repository's **Settings → Pages → Build and deployment → Source** must be set to **GitHub Actions**, rather than deployment from a branch.
 
-For GitHub Pages, an optional manual approach is to copy the built contents of `dist/` into a dedicated Pages branch, include an empty `.nojekyll` file, and select that branch and its root folder in **Settings → Pages → Deploy from a branch**. Keep the application source on `main`. Choose the repository's publication visibility deliberately; pushing this source does not itself enable Pages or publish a website.
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on pushes to `main` and can also be started manually from the Actions tab. It installs the locked dependencies, runs all tests, type-checks and builds the app, uploads `dist/` as a Pages artifact, and deploys that artifact using GitHub's official Pages actions. A failing test or build prevents deployment. The `github-pages` environment records the deployment and its live URL.
 
-Serve the build over HTTP(S), rather than opening `dist/index.html` directly with a `file://` URL.
+The build job has read-only repository access. Only the deployment job receives Pages deployment and OpenID Connect permissions; no personal access token or repository secret is required.
+
+For another static host, run `npm run build` and publish the **contents of `dist/`**. Vite uses `base: './'`, so bundled asset URLs work at the repository subpath. Navigation uses page anchors and needs no server rewrites. Serve the build over HTTP(S), rather than opening `dist/index.html` directly with a `file://` URL.
 
 ## Scope and limitations
 
