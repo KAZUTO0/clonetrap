@@ -176,4 +176,8 @@ detector/                            AASIST detector service (Python)
 
 ## Deployment
 
-Pushes to `main` run `.github/workflows/deploy.yml`, which installs, tests, builds and publishes `dist/` to GitHub Pages. **Settings → Pages → Source** must be set to **GitHub Actions**. The Python detector is not deployed to GitHub Pages; run it locally or on your own host.
+Pushes to `main` run `.github/workflows/deploy.yml`, which installs, tests, builds and publishes `dist/` to GitHub Pages. **Settings → Pages → Source** must be set to **GitHub Actions**. The Python detector is not deployed to GitHub Pages; run it locally or on your own host. 
+
+## Contributors
+@nitinx07-afk
+
