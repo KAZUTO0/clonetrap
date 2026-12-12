@@ -17,7 +17,7 @@ An interactive B2B sales prototype for **wealth management firms and private ban
 | --- | --- |
 | **Overview** | Problem, where NeuroCall fits beside existing controls, and entry points into the demo. |
 | **Experience Lab** | A relationship-manager workspace with three fictional scenarios. Listen, give your own voice assessment, choose an action, see the reveal, then replay with a simulated NeuroCall signal and work the case. |
-| **Audio Lab** | Pick a demo sample, upload a file (drag and drop) or record your voice. Real waveform, playback and seeking, file details, and analysis by a connected detector. |
+| **Audio Lab** | Pick a demo sample, upload a file (drag and drop) or record your voice. Real waveform, playback and seeking, file details, and real analysis by an open-source detector running in the browser (or an optional local server). |
 | **Business Impact** | Wealth-management ROI model with sliders, presets, a cost ledger, break-even price and an ROI sensitivity chart. |
 
 The header holds the view switcher, a persistent **Reset demo** button and the **Request pilot** call to action. Each view also ends with a pilot CTA.
@@ -33,14 +33,14 @@ npm test           # Vitest: ROI model, case workflow, audio helpers, detector r
 npm run build      # type-check and build to dist/
 ```
 
-The front end runs on its own. Without a detector, the Audio Lab still plays, records and visualises audio, and says plainly that analysis is unavailable.
+The front end runs on its own, including real audio analysis in the browser. If WebAssembly is unavailable, the Audio Lab still plays, records and visualises audio, and says plainly that analysis is unavailable.
 
 ## Three-minute demo script
 
 1. **Overview** (20 s): headline, the "Where NeuroCall fits" stack.
 2. **Experience Lab, Scenario A — Arjun Mehta** (90 s): play the call, choose *Human* or *Uncertain*, pick *Continue standard verification*, then read the reveal (synthetic). Select **Enable NeuroCall & replay**. At 0:04 the alert **Potential voice manipulation detected** appears. Place the request on hold, mark verification completed, resolve. Point to the timeline and the before/after comparison.
 3. Optionally switch to **Scenario B — Vikram Shah** to show a genuine voice: the signal is clear, yet the case still can't be resolved until verification is done.
-4. **Audio Lab** (40 s): record a few seconds of your own voice, tick the consent box, select **Analyse audio** (with the detector running).
+4. **Audio Lab** (40 s): record a few seconds of your own voice, tick the consent box and select **Analyse audio**. Open the Audio Lab once before presenting so the model is already downloaded.
 5. **Business Impact** (30 s): switch **Conservative → Base case → High risk**; show the negative-ROI state and the break-even price.
 
 ## Experience Lab scenarios
@@ -77,7 +77,20 @@ For B and C the audio is a voice-only stand-in (a read-speech recording), so the
 
 The model architecture (`detector/aasist_model.py`) is copied unmodified from upstream. Nothing was trained.
 
-### Start the detector
+### Two ways to run it
+
+**1. In the browser (default, nothing to install).** The official weights are exported to ONNX (`public/models/aasist.onnx`, 1.5 MB) and run with [ONNX Runtime Web](https://onnxruntime.ai/) (MIT) in a Web Worker. The first analysis downloads the model and the WebAssembly runtime (up to 17 MB, about 5 MB compressed); after that, audio is analysed on the device and **never uploaded**. This is what the live GitHub Pages site uses. A 15-second clip takes roughly 8–10 s on a laptop (single-threaded, because GitHub Pages can't enable cross-origin isolation).
+
+To regenerate the ONNX file from the PyTorch weights:
+
+```sh
+pip install -r detector/requirements.txt onnx onnxruntime
+python detector/export_onnx.py      # checks ONNX Runtime against PyTorch (max |Δlogit| < 1e-6)
+```
+
+The browser engine (`src/lib/aasist.ts`, `src/lib/detector.worker.ts`) reproduces the server's windowing, silence check, softmax and thresholds line for line. On the demo clips it returns the same scores as PyTorch (1.000 / 0.177 / 0.892).
+
+**2. Local Python server (optional, faster).** Useful for longer runs or if WebAssembly is unavailable:
 
 ```sh
 python3 -m venv .venv && source .venv/bin/activate
@@ -85,22 +98,18 @@ pip install -r detector/requirements.txt     # torch + numpy
 python detector/server.py                    # http://127.0.0.1:8787
 ```
 
-Then open the Audio Lab, keep the endpoint `http://127.0.0.1:8787` and select **Connect**. The endpoint is remembered in the browser. To pre-configure it at build time, set `VITE_DETECTOR_URL` (see `.env.example`).
+In the Audio Lab, choose **Local server**, keep `http://127.0.0.1:8787` and select **Connect**. Setting `VITE_DETECTOR_URL` at build time (see `.env.example`) makes the server the default. In this mode audio is sent to that server; it processes the audio in memory and never writes it to disk.
 
-Optional environment variables for the server:
+Optional server environment variables:
 
 - `CLONETRAP_DETECTOR_HOST` (default `127.0.0.1`)
 - `CLONETRAP_DETECTOR_PORT` (default `8787`)
 - `CLONETRAP_ALLOWED_ORIGINS`: a comma-separated CORS allow-list, default `*`. Set it, for example to `https://kazuto0.github.io`, if you expose the service beyond localhost.
 
-The server answers browser preflights with `Access-Control-Allow-Private-Network`, so the hosted GitHub Pages site can reach a detector on your own machine in Chromium browsers. Some browsers block HTTPS pages from calling `http://` endpoints. If that happens, run the app locally with `npm run dev`.
-
-### API
+### Server API
 
 - `GET /health` returns `{status, engine, limits}`.
-- `POST /analyze` takes a 16-bit PCM WAV body (the browser converts any decodable format to 16 kHz mono WAV first) and returns `verdict`, `spoof_probability`, the per-window scores, `bonafide_score` (the official AASIST countermeasure score), the thresholds, the audio duration, the audible seconds and `processing_ms`.
-
-Audio is processed in memory and never written to disk, by either the browser or the server.
+- `POST /analyze` takes a 16-bit PCM WAV body (the browser converts any decodable format to 16 kHz mono WAV first) and returns `verdict`, `spoof_probability`, the per-window scores, `bonafide_score` (the official AASIST countermeasure score), the thresholds, the audio duration, the audible seconds and `processing_ms`. The in-browser engine returns the same shape, and one strict parser validates both.
 
 ### How results are interpreted
 
@@ -110,7 +119,7 @@ Audio is processed in memory and never written to disk, by either the browser or
 - **Inconclusive:** anything else, or less than one second of audible signal.
 - These thresholds are this prototype's own product choices, not operating points published by the model's authors.
 
-The UI shows the verdict, score, per-window bars, model time and round-trip time, the engine name and licence, a recommended verification action, and a reminder that **an offline file check is not live-call detection**. If no detector is connected, the result reads **Analysis unavailable**. Scores are never generated client-side, and files are never classified by name.
+The UI shows the verdict, score, per-window bars, model time and round-trip time, the engine name and licence, a recommended verification action, and a reminder that **an offline file check is not live-call detection**. If no engine is available, the result reads **Analysis unavailable**. Scores are never generated client-side, and files are never classified by name.
 
 ### Limitations (observed while building this)
 
@@ -163,9 +172,12 @@ src/components/audioUi.tsx           Real-sample waveform, live analyser scope, 
 src/lib/scenarios.ts                 Fictional scenario data and scripted signals
 src/lib/caseFlow.ts                  Case reducer and outcomes
 src/lib/impact.ts                    ROI model and presets
-src/lib/audio.ts                     Decoding, peaks, WAV encoding, limits, detector client
+src/lib/audio.ts                     Decoding, peaks, WAV encoding, limits, detector clients
+src/lib/aasist.ts                    AASIST windowing, scoring and verdicts (browser engine)
+src/lib/detector.worker.ts           Web Worker running the ONNX model
+public/models/aasist.onnx            AASIST weights exported to ONNX
 public/audio/                        Demo call audio (16 kHz mono WAV)
-detector/                            AASIST detector service (Python)
+detector/                            AASIST server (Python) and ONNX export script
 ```
 
 ## Audio credits
@@ -176,7 +188,7 @@ detector/                            AASIST detector service (Python)
 
 ## Deployment
 
-Pushes to `main` run `.github/workflows/deploy.yml`, which installs, tests, builds and publishes `dist/` to GitHub Pages. **Settings → Pages → Source** must be set to **GitHub Actions**. The Python detector is not deployed to GitHub Pages; run it locally or on your own host. 
+Pushes to `main` run `.github/workflows/deploy.yml`, which installs, tests, builds and publishes `dist/` to GitHub Pages. **Settings → Pages → Source** must be set to **GitHub Actions**. The in-browser detector ships with the site. The optional Python server is not deployed; run it locally or on your own host.
 
 ## Contributors
 [nitin](https://github.com/nitinx07-afk)
