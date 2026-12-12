@@ -1,93 +1,71 @@
 import { describe, expect, it } from "vitest";
-import { calculateImpact, DEFAULT_ASSUMPTIONS, formatINR } from "./impact";
+import { calculateImpact, DEFAULT_ASSUMPTIONS, formatINRShort, PRESETS, roiSeries } from "./impact";
 
-describe("illustrative annual impact", () => {
-  it("matches every financial result in the project brief", () => {
-    const result = calculateImpact(DEFAULT_ASSUMPTIONS);
-    expect(result.annualExposure).toBe(651_852);
-    expect(result.potentialSavings).toBe(325_926);
-    expect(result.annualCost).toBe(150_000);
-    expect(result.netBenefit).toBe(175_926);
-    expect(result.roi).toBeCloseTo(117.284, 3);
-    expect(result.breakEvenIncidents).toBeCloseTo(1.38068, 4);
-    expect(result.breakEvenEffectiveness).toBeCloseTo(23.0114, 4);
+describe("calculateImpact", () => {
+  it("matches the documented base case", () => {
+    const r = calculateImpact(DEFAULT_ASSUMPTIONS);
+    expect(r.annualCalls).toBe(24_000);
+    expect(r.expectedIncidents).toBe(1);
+    expect(r.grossClientLoss).toBe(5_000_000);
+    expect(r.firmExposurePerIncident).toBe(1_100_000);
+    expect(r.annualFirmExposure).toBe(1_100_000);
+    expect(r.lossesAvoided).toBe(550_000);
+    expect(r.detectionCost).toBe(120_000);
+    expect(r.legitimateCalls).toBe(23_996);
+    expect(r.falseAlertCost).toBeCloseTo(59_990);
+    expect(r.totalCost).toBeCloseTo(279_990);
+    expect(r.netBenefit).toBeCloseTo(270_010);
+    expect(r.roi).toBeCloseTo(96.436, 2);
+    expect(r.breakEvenPrice).toBeCloseTo(16.25, 2);
   });
 
-  it("reflects decimal per-call prices and all annual operating costs", () => {
-    const result = calculateImpact({
-      ...DEFAULT_ASSUMPTIONS,
-      monthlyCalls: 20_000,
-      pricePerCheck: 1.25,
-      additionalCosts: 80_000,
-    });
-    expect(result.annualCost).toBe(380_000);
-    expect(result.netBenefit).toBe(-54_074);
-    expect(result.roi).toBeCloseTo(-14.23, 2);
+  it("keeps client loss separate from firm exposure", () => {
+    const r = calculateImpact({ ...DEFAULT_ASSUMPTIONS, firmLossShare: 0, investigationCost: 0 });
+    expect(r.grossClientLoss).toBe(5_000_000);
+    expect(r.annualFirmExposure).toBe(0);
+    expect(r.lossesAvoided).toBe(0);
   });
 
-  it("does not imply returns when prevention effectiveness is zero", () => {
-    const result = calculateImpact({
-      ...DEFAULT_ASSUMPTIONS,
-      effectiveness: 0,
-    });
-    expect(result.potentialSavings).toBe(0);
-    expect(result.netBenefit).toBe(-150_000);
-    expect(result.roi).toBe(-100);
-    expect(result.breakEvenIncidents).toBeNull();
+  it("reports negative ROI and a negative break-even price when unviable", () => {
+    const r = calculateImpact(PRESETS.conservative.values);
+    expect(r.netBenefit).toBeLessThan(0);
+    expect(r.roi!).toBeLessThan(0);
+    expect(r.breakEvenPrice!).toBeLessThan(0);
   });
 
-  it("returns undefined ROI explicitly when annual cost is zero", () => {
-    const result = calculateImpact({
-      ...DEFAULT_ASSUMPTIONS,
-      pricePerCheck: 0,
-      additionalCosts: 0,
-    });
-    expect(result.annualCost).toBe(0);
-    expect(result.roi).toBeNull();
-    expect(result.netBenefit).toBe(325_926);
-    expect(result.breakEvenIncidents).toBe(0);
+  it("returns null ROI when total cost is zero and null break-even with no calls", () => {
+    const r = calculateImpact({ ...DEFAULT_ASSUMPTIONS, monthlyCalls: 0, operatingCosts: 0 });
+    expect(r.totalCost).toBe(0);
+    expect(r.roi).toBeNull();
+    expect(r.breakEvenPrice).toBeNull();
+    expect(r.legitimateCalls).toBe(0);
   });
 
-  it("caps potential savings at the exposure when prevention is 100%", () => {
-    const result = calculateImpact({
-      ...DEFAULT_ASSUMPTIONS,
-      effectiveness: 100,
-    });
-    expect(result.potentialSavings).toBe(result.annualExposure);
+  it("rejects invalid inputs", () => {
+    expect(() => calculateImpact({ ...DEFAULT_ASSUMPTIONS, successRate: 101 })).toThrow(RangeError);
+    expect(() => calculateImpact({ ...DEFAULT_ASSUMPTIONS, monthlyCalls: 1.5 })).toThrow(RangeError);
+    expect(() => calculateImpact({ ...DEFAULT_ASSUMPTIONS, avgTransaction: -1 })).toThrow(RangeError);
+    expect(() => calculateImpact({ ...DEFAULT_ASSUMPTIONS, pricePerCheck: Number.NaN })).toThrow(RangeError);
   });
 
-  it("supports zero relevant incidents without a divide-by-zero break-even rate", () => {
-    const result = calculateImpact({ ...DEFAULT_ASSUMPTIONS, incidents: 0 });
-    expect(result.annualExposure).toBe(0);
-    expect(result.potentialSavings).toBe(0);
-    expect(result.roi).toBe(-100);
-    expect(result.breakEvenEffectiveness).toBeNull();
+  it("orders the presets by risk", () => {
+    const roi = (id: keyof typeof PRESETS) => calculateImpact(PRESETS[id].values).roi!;
+    expect(roi("conservative")).toBeLessThan(roi("base"));
+    expect(roi("base")).toBeLessThan(roi("high"));
   });
 
-  it.each([
-    { monthlyCalls: -1 },
-    { incidents: 2.5 },
-    { monthlyCalls: 0.1 },
-    { pricePerCheck: Number.NaN },
-    { additionalCosts: Number.POSITIVE_INFINITY },
-    { effectiveness: 101 },
-  ])("rejects invalid assumptions: %j", (override) => {
-    expect(() =>
-      calculateImpact({ ...DEFAULT_ASSUMPTIONS, ...override }),
-    ).toThrow(RangeError);
+  it("builds an ROI series that rises with attempts", () => {
+    const s = roiSeries(DEFAULT_ASSUMPTIONS, 50, [0, 4, 8]) as number[];
+    expect(s[0]).toBe(-100);
+    expect(s[1]).toBeLessThan(s[2]);
   });
+});
 
-  it("rejects overflow rather than producing an infinite return", () => {
-    expect(() =>
-      calculateImpact({
-        ...DEFAULT_ASSUMPTIONS,
-        incidents: 1e308,
-        lossPerIncident: 1e308,
-      }),
-    ).toThrow(RangeError);
-  });
-
-  it("formats money using Indian digit grouping", () => {
-    expect(formatINR(651_852)).toBe("₹6,51,852");
+describe("formatINRShort", () => {
+  it("uses lakh and crore", () => {
+    expect(formatINRShort(125_000_000)).toBe("₹12.5 crore");
+    expect(formatINRShort(5_000_000)).toBe("₹50 lakh");
+    expect(formatINRShort(-270_010)).toBe("−₹2.7 lakh");
+    expect(formatINRShort(59_990)).toBe("₹59,990");
   });
 });
