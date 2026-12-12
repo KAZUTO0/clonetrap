@@ -150,7 +150,7 @@ export function Overview({ go }: { go: (v: View) => void }) {
           <span className="door-num">2</span>
           <AudioLines size={22} />
           <strong>Audio Lab</strong>
-          <p>Upload a file or record your voice and run it through a real open-source detector.</p>
+          <p>Upload a file or record your voice and analyse it with a real open-source detector, right in your browser.</p>
           <span className="door-go">
             Open <ArrowRight size={15} />
           </span>

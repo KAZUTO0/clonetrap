@@ -22,7 +22,10 @@ import {
 import { LiveScope, PlayerControls, usePlayer, Waveform } from "./audioUi";
 import {
   ACCEPT_ATTR,
+  analyseInBrowser,
   analyseWithDetector,
+  browserEngine,
+  browserEngineSupported,
   AUDIO_LIMITS,
   checkDetector,
   checkDuration,
@@ -35,6 +38,7 @@ import {
   normaliseEndpoint,
   toMono16k,
   verdictCopy,
+  warmBrowserEngine,
   type DetectorEngine,
   type DetectorResult,
 } from "../lib/audio";
@@ -84,7 +88,11 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
   const fileInput = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Detector connection
+  // Detection engine: in-browser AASIST by default, or an optional local server.
+  const browserOk = browserEngineSupported();
+  const [mode, setMode] = useState<"browser" | "server">(envEndpoint || !browserOk ? "server" : "browser");
+  const [browserState, setBrowserState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [browserError, setBrowserError] = useState<string | null>(null);
   const [endpointInput, setEndpointInput] = useState(envEndpoint || storedEndpoint() || "http://127.0.0.1:8787");
   const [engine, setEngine] = useState<DetectorEngine | null>(null);
   const [endpoint, setEndpoint] = useState<string | null>(null);
@@ -124,8 +132,20 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
   }, []);
 
   useEffect(() => {
-    if (envEndpoint || storedEndpoint()) void connect(envEndpoint || storedEndpoint()!);
-  }, [connect]);
+    if (mode === "server" && (envEndpoint || storedEndpoint())) void connect(envEndpoint || storedEndpoint()!);
+  }, [mode, connect]);
+
+  const warm = useCallback(async () => {
+    setBrowserState("loading");
+    setBrowserError(null);
+    try {
+      await warmBrowserEngine();
+      setBrowserState("ready");
+    } catch (e) {
+      setBrowserState("error");
+      setBrowserError((e as Error).message);
+    }
+  }, []);
 
   const disconnect = () => {
     setEngine(null);
@@ -278,19 +298,35 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
   }, [active, pause]);
 
   // Analysis
-  const canAnalyse = !!clip && !!endpoint && (clip.origin === "sample" || consent) && analysis.status !== "preparing" && analysis.status !== "running";
+  const engineReady = mode === "browser" ? browserOk && browserState !== "error" : !!endpoint;
+  const activeEngine = mode === "browser" ? (browserOk ? browserEngine : null) : engine;
+  const canAnalyse = !!clip && engineReady && (clip.origin === "sample" || consent) && analysis.status !== "preparing" && analysis.status !== "running";
+
+  // Fetch the in-browser model as soon as there is audio to analyse, so the first click is quick.
+  useEffect(() => {
+    if (clip && active && mode === "browser" && browserOk && browserState === "idle") void warm();
+  }, [clip, active, mode, browserOk, browserState, warm]);
+
+  const switchMode = (next: "browser" | "server") => {
+    setMode(next);
+    setAnalysis({ status: "idle" });
+  };
 
   const analyse = async () => {
-    if (!clip || !endpoint) return;
+    if (!clip || !engineReady) return;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     const timeout = setTimeout(() => ctrl.abort(), 90_000);
     const t0 = performance.now();
     try {
       setAnalysis({ status: "preparing", startedAt: t0 });
-      const wav = encodeWav(await toMono16k(clip.buffer), 16_000);
+      const samples = (await toMono16k(clip.buffer)).slice();
       setAnalysis({ status: "running", startedAt: t0 });
-      const result = await analyseWithDetector(endpoint, wav, ctrl.signal);
+      const result =
+        mode === "browser"
+          ? await analyseInBrowser(samples, ctrl.signal)
+          : await analyseWithDetector(endpoint!, encodeWav(samples, 16_000), ctrl.signal);
+      if (mode === "browser") setBrowserState("ready");
       setAnalysis({ status: "done", result, roundTripMs: Math.round(performance.now() - t0) });
     } catch (e) {
       const aborted = (e as Error).name === "AbortError";
@@ -307,7 +343,7 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
   };
 
   const result = analysis.status === "done" ? analysis.result : null;
-  const verdictKey = result ? result.verdict : !endpoint ? "unavailable" : null;
+  const verdictKey = result ? result.verdict : !engineReady ? "unavailable" : null;
   const sampleMismatch = result && clip?.knownLabel && clip.knownLabel !== "inconclusive" && result.verdict !== clip.knownLabel;
 
   return (
@@ -317,8 +353,8 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
           <p className="eyebrow">Audio Lab</p>
           <h1 id="lab-title">Bring your own audio.</h1>
           <p className="lede">
-            Play a demo call, upload a file or record your voice. Every waveform here is drawn from the real samples. Analysis runs only on a
-            detector you connect; nothing is stored.
+            Play a demo call, upload a file or record your voice. Every waveform here is drawn from the real samples. Analysis runs an
+            open-source detector inside your browser, so the audio never leaves this device.
           </p>
         </div>
         <span className="lab-badge real">
@@ -502,15 +538,58 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
         <div className="lab-side">
           <div className="panel detector">
             <p className="panel-label">Detection engine</p>
-            {engine ? (
+            <div className="segmented small" role="tablist" aria-label="Detection engine">
+              <button role="tab" aria-selected={mode === "browser"} className={mode === "browser" ? "active" : ""} onClick={() => switchMode("browser")} disabled={!browserOk}>
+                In this browser
+              </button>
+              <button role="tab" aria-selected={mode === "server"} className={mode === "server" ? "active" : ""} onClick={() => switchMode("server")}>
+                Local server
+              </button>
+            </div>
+            {mode === "browser" ? (
+              browserOk ? (
+                <div className={`engine ${browserState === "error" ? "" : "connected"}`}>
+                  {browserState === "error" ? <ShieldOff size={18} /> : browserState === "loading" ? <Loader2 size={18} className="spin" /> : <CheckCircle2 size={18} />}
+                  <div>
+                    <strong>{browserEngine.name}</strong>
+                    <small>
+                      {browserEngine.licence} · trained on {browserEngine.training_data}
+                    </small>
+                    <small>
+                      {browserState === "ready"
+                        ? "Model loaded. Runs on this device; audio is never uploaded."
+                        : browserState === "loading"
+                          ? "Downloading the model and runtime (up to 17 MB, once)…"
+                          : browserState === "error"
+                            ? browserError
+                            : "Downloads up to 17 MB on first use, then runs on this device."}
+                    </small>
+                    <small className="not-nc">Open-source alternative. This is not Neural Defend's NeuroCall engine.</small>
+                    {browserState === "error" && (
+                      <button className="link-button" onClick={warm}>
+                        Try again
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="engine">
+                  <ShieldOff size={18} />
+                  <div>
+                    <strong>Not supported in this browser</strong>
+                    <small>WebAssembly or Web Workers are unavailable. Use a local server instead.</small>
+                  </div>
+                </div>
+              )
+            ) : activeEngine ? (
               <div className="engine connected">
                 <CheckCircle2 size={18} />
                 <div>
-                  <strong>{engine.name}</strong>
+                  <strong>{activeEngine.name}</strong>
                   <small>
-                    {engine.licence} · trained on {engine.training_data}
+                    {activeEngine.licence} · trained on {activeEngine.training_data}
                   </small>
-                  {!engine.is_neurocall && <small className="not-nc">Open-source alternative. This is not Neural Defend's NeuroCall engine.</small>}
+                  {!activeEngine.is_neurocall && <small className="not-nc">Open-source alternative. This is not Neural Defend's NeuroCall engine.</small>}
                   <button className="link-button" onClick={disconnect}>
                     Disconnect
                   </button>
@@ -521,8 +600,8 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
                 <div className="engine">
                   <ShieldOff size={18} />
                   <div>
-                    <strong>No detector connected</strong>
-                    <small>Authenticity analysis is unavailable until you connect one. See the README to start the local AASIST service.</small>
+                    <strong>No server connected</strong>
+                    <small>Start detector/server.py (see the README), then connect. Audio is sent to that server for analysis.</small>
                   </div>
                 </div>
                 <label className="field">
@@ -554,8 +633,8 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
             </button>
             {!clip ? (
               <p className="hint">Load audio first.</p>
-            ) : !endpoint ? (
-              <p className="hint">Connect a detector to enable analysis.</p>
+            ) : !engineReady ? (
+              <p className="hint">{mode === "server" ? "Connect a detector server to enable analysis." : "The in-browser detector isn't available."}</p>
             ) : clip.origin !== "sample" && !consent ? (
               <p className="hint">Confirm you're allowed to analyse this audio.</p>
             ) : null}
@@ -563,8 +642,14 @@ export function AudioLab({ initialSample, active }: { initialSample: ScenarioId 
             {(analysis.status === "preparing" || analysis.status === "running") && (
               <div className="progress" role="status">
                 <ol>
-                  <li className={analysis.status === "preparing" ? "now" : "done"}>Convert to 16 kHz mono WAV in your browser</li>
-                  <li className={analysis.status === "running" ? "now" : ""}>Send to detector and run the model</li>
+                  <li className={analysis.status === "preparing" ? "now" : "done"}>Convert to 16 kHz mono in your browser</li>
+                  <li className={analysis.status === "running" ? "now" : ""}>
+                    {mode === "browser"
+                      ? browserState === "ready"
+                        ? "Run the model on this device"
+                        : "Download the model, then run it on this device"
+                      : "Send to the detector server and run the model"}
+                  </li>
                   <li>Show result</li>
                 </ol>
                 <div className="meter indeterminate">
