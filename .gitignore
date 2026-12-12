@@ -6,3 +6,6 @@ dist/
 !.env.example
 coverage/
 .vite/
+__pycache__/
+*.pyc
+.venv/
