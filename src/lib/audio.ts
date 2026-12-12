@@ -1,3 +1,6 @@
+import type { WorkerRequest, WorkerResponse } from "./detector.worker";
+import { BROWSER_ENGINE } from "./aasist";
+
 export const AUDIO_LIMITS = Object.freeze({
   maxBytes: 10 * 1024 * 1024,
   maxSeconds: 60,
@@ -231,3 +234,72 @@ export const verdictCopy: Record<Verdict | "unavailable", { title: string; actio
     action: "No detection engine is connected. Playback and waveform still work; authenticity has not been assessed.",
   },
 };
+
+/* ---------- In-browser engine (AASIST via ONNX Runtime Web, in a Web Worker) ---------- */
+
+export const browserEngine: DetectorEngine = { ...BROWSER_ENGINE };
+
+let worker: Worker | null = null;
+let nextId = 1;
+const pending = new Map<number, { resolve: (r: WorkerResponse) => void }>();
+
+function getWorker(): Worker {
+  if (!worker) {
+    worker = new Worker(new URL("./detector.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+      pending.get(e.data.id)?.resolve(e.data);
+      pending.delete(e.data.id);
+    };
+    worker.onerror = () => {
+      for (const p of pending.values()) p.resolve({ id: 0, ok: false, error: "The in-browser detector stopped unexpectedly." });
+      pending.clear();
+      worker?.terminate();
+      worker = null;
+    };
+  }
+  return worker;
+}
+
+const appBase = () => new URL(import.meta.env.BASE_URL, document.baseURI).href;
+
+function call(msg: { type: WorkerRequest["type"]; audio?: Float32Array }, signal?: AbortSignal): Promise<WorkerResponse> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    const id = nextId++;
+    pending.set(id, { resolve });
+    signal?.addEventListener(
+      "abort",
+      () => {
+        // Inference can't be interrupted mid-run, so stop the worker; the next call starts a fresh one.
+        pending.delete(id);
+        worker?.terminate();
+        worker = null;
+        reject(new DOMException("Aborted", "AbortError"));
+      },
+      { once: true },
+    );
+    const w = getWorker();
+    const req = { ...msg, id, base: appBase() } as WorkerRequest;
+    if (msg.audio) w.postMessage(req, [msg.audio.buffer]);
+    else w.postMessage(req);
+  });
+}
+
+export function browserEngineSupported(): boolean {
+  return typeof WebAssembly === "object" && typeof Worker === "function";
+}
+
+/** Downloads the runtime and model (once) so the first analysis is fast. */
+export async function warmBrowserEngine(signal?: AbortSignal): Promise<void> {
+  const res = await call({ type: "load" }, signal);
+  if (!res.ok) throw new Error(`The in-browser detector couldn't load: ${res.error}`);
+}
+
+export async function analyseInBrowser(samples16k: Float32Array, signal?: AbortSignal): Promise<DetectorResult> {
+  const dur = samples16k.length / 16_000;
+  const tooLong = checkDuration(dur);
+  if (tooLong) throw new Error(tooLong);
+  const res = await call({ type: "analyse", audio: samples16k }, signal);
+  if (!res.ok) throw new Error(`In-browser analysis failed: ${res.error}`);
+  return parseAnalysis(res.result);
+}
