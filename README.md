@@ -1,104 +1,179 @@
 # CloneTrap — The NeuroCall Experience Lab
 
-A responsive, interactive hackathon prototype for telecom fraud and risk teams. Experience a fictional sensitive SIM replacement call, replay it with a simulated voice-authenticity alert, and explore the business case using editable financial assumptions.
+An interactive B2B sales prototype for **wealth management firms and private banks**. Relationship managers hear fictional client calls, judge the voice themselves, see how a NeuroCall authenticity signal could change their next step, test their own audio and model the commercial case.
 
 **Live demo:** [kazuto0.github.io/clonetrap](https://kazuto0.github.io/clonetrap/)
 
-**This is an independent demonstration, not an official Neural Defend product or a live detection integration.** Every customer, call, incident, detection event, and financial result in the app is fictional or illustrative. NeuroCall is presented as an additional signal alongside existing authentication and agent judgment.
+> **This is an independent demonstration, not an official Neural Defend product.** All clients, portfolios and transactions are fictional. NeuroCall signals in the Experience Lab are scripted. The Audio Lab's analysis comes from an open-source research model (AASIST), which is **not** NeuroCall's detection engine. No transaction is ever executed.
+
+**Value proposition:** we help wealth management firms identify possible AI-generated voices during sensitive client interactions, giving employees an opportunity to pause and independently verify before taking action.
+
+- **Buyers:** Head of Wealth Management Risk, Chief Risk Officer, CISO
+- **Users:** relationship managers, private bankers, financial advisers, client-service teams
+
+## The four views
+
+| View | What it does |
+| --- | --- |
+| **Overview** | Problem, where NeuroCall fits beside existing controls, and entry points into the demo. |
+| **Experience Lab** | A relationship-manager workspace with three fictional scenarios. Listen, give your own voice assessment, choose an action, see the reveal, then replay with a simulated NeuroCall signal and work the case. |
+| **Audio Lab** | Pick a demo sample, upload a file (drag and drop) or record your voice. Real waveform, playback and seeking, file details, and analysis by a connected detector. |
+| **Business Impact** | Wealth-management ROI model with sliders, presets, a cost ledger, break-even price and an ROI sensitivity chart. |
+
+The header holds the view switcher, a persistent **Reset demo** button and the **Request pilot** call to action. Each view also ends with a pilot CTA.
 
 ## Run locally
 
-Use Node.js **22.12 or newer** and npm.
+Use Node.js **22.12 or newer**.
 
 ```sh
 npm ci
-npm run dev
+npm run dev        # http://127.0.0.1:5173
+npm test           # Vitest: ROI model, case workflow, audio helpers, detector response parsing
+npm run build      # type-check and build to dist/
 ```
 
-Open the local URL printed by Vite. No environment variables, API credentials, authentication, database, or backend are required.
+The front end runs on its own. Without a detector, the Audio Lab still plays, records and visualises audio, and says plainly that analysis is unavailable.
+
+## Three-minute demo script
+
+1. **Overview** (20 s): headline, the "Where NeuroCall fits" stack.
+2. **Experience Lab, Scenario A — Arjun Mehta** (90 s): play the call, choose *Human* or *Uncertain*, pick *Continue standard verification*, then read the reveal (synthetic). Select **Enable NeuroCall & replay**. At 0:04 the alert **Potential voice manipulation detected** appears. Place the request on hold, mark verification completed, resolve. Point to the timeline and the before/after comparison.
+3. Optionally switch to **Scenario B — Vikram Shah** to show a genuine voice: the signal is clear, yet the case still can't be resolved until verification is done.
+4. **Audio Lab** (40 s): record a few seconds of your own voice, tick the consent box, select **Analyse audio** (with the detector running).
+5. **Business Impact** (30 s): switch **Conservative → Base case → High risk**; show the negative-ROI state and the break-even price.
+
+## Experience Lab scenarios
+
+| | Client | Portfolio | Request | Demo audio | Known label |
+| --- | --- | --- | --- | --- | --- |
+| A | Arjun Mehta, HNI, 9 yrs | ₹12.5 crore | ₹50 lakh to a new third-party beneficiary | Synthetic speech generated with eSpeak NG, band-limited | Synthetic |
+| B | Vikram Shah, 14 yrs | ₹8.2 crore | ₹15 lakh liquid-fund redemption to own account | Genuine human read speech (LibriSpeech) | Human |
+| C | Rohan Kapoor, 6 yrs | ₹5.6 crore | Change registered email and mobile | Genuine human read speech, heavily degraded | Inconclusive |
+
+The flow is a small reducer (`src/lib/caseFlow.ts`):
+
+1. Play the call. The assessment can't be submitted until audio has played.
+2. Submit your own judgement: Human, Synthetic or Uncertain. The known label stays hidden.
+3. Choose **Continue standard verification**, **Pause and independently verify** or **Escalate to the fraud-risk team**. The reveal shows the known label, feedback on your judgement and a scenario-specific consequence of your choice.
+4. **Enable NeuroCall & replay.** The same audio replays and a scripted signal appears at a scenario-specific time.
+5. Case actions: mark verification completed, refer to fraud-risk, place on hold, resolve. Every action is timestamped in the incident timeline, and the case outcome depends on the scenario and the actions taken.
+
+**A genuine-sounding voice never authorises anything.** Resolution is blocked until independent verification or a fraud-risk referral, in every scenario.
+
+For B and C the audio is a voice-only stand-in (a read-speech recording), so the panel shows call notes instead of live captions.
+
+## Audio Lab and detection engine
+
+### What was checked
+
+- **NeuroCall:** the project has no NeuroCall integration and no Neural Defend API credentials. No public, documented NeuroCall endpoint was available to connect to, so nothing in this app calls NeuroCall.
+- **Open-source alternative:** [AASIST](https://github.com/clovaai/aasist) (Jung et al., ICASSP 2022), from NAVER Clova:
+  - **Licence:** MIT. The licence is copied to `detector/LICENSE-AASIST`.
+  - **Weights:** the official pretrained `AASIST.pth`, bundled in `detector/weights/` (1.2 MB, SHA-256 `51d2d9cf…a1c0`, from upstream commit `a04c986`).
+  - **Input:** raw 16 kHz mono waveform in 64,600-sample (~4 s) windows. Shorter audio is repeat-padded exactly as in the official `data_utils.pad`.
+  - **Output:** two logits, where index 1 = bona fide (genuine) and index 0 = spoof, matching the label mapping and scoring in the official `main.py`.
+  - **Training data:** ASVspoof 2019 Logical Access (studio-quality English TTS and voice-conversion attacks from 2019).
+
+The model architecture (`detector/aasist_model.py`) is copied unmodified from upstream. Nothing was trained.
+
+### Start the detector
 
 ```sh
-npm test          # Run the calculator and simulation state tests
-npm run build    # Type-check and create the production build in dist/
-npm run preview  # Serve the production build locally
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r detector/requirements.txt     # torch + numpy
+python detector/server.py                    # http://127.0.0.1:8787
 ```
 
-GitHub Actions runs installation, tests, and the production build on pushes and pull requests. The separate **Deploy to GitHub Pages** workflow publishes successful builds from `main` automatically.
+Then open the Audio Lab, keep the endpoint `http://127.0.0.1:8787` and select **Connect**. The endpoint is remembered in the browser. To pre-configure it at build time, set `VITE_DETECTOR_URL` (see `.env.example`).
 
-## Three-minute demo
+Optional environment variables for the server:
 
-1. Select **Experience the Attack** or **Answer & play call**.
-2. Follow the fictional call and choose to continue verification, request additional verification, or escalate.
-3. Read the synthetic-speech scenario reveal. A cautious initial choice is acknowledged; the demo does not assume that every attempt succeeds.
-4. Select **Enable NeuroCall & Replay**. A clearly labeled simulated alert appears at **00:08** of the same call.
-5. Request independent verification or escalate. The simulated incident status updates and sensitive processing stays on hold.
-6. Explore the business impact calculator and follow **Request a NeuroCall Pilot** to [Neural Defend's official NeuroCall page](https://neuraldefend.com/platform/neurocall).
+- `CLONETRAP_DETECTOR_HOST` (default `127.0.0.1`)
+- `CLONETRAP_DETECTOR_PORT` (default `8787`)
+- `CLONETRAP_ALLOWED_ORIGINS`: a comma-separated CORS allow-list, default `*`. Set it, for example to `https://kazuto0.github.io`, if you expose the service beyond localhost.
 
-**Reset demo** restores the call, narration preference, and calculator defaults so judges can repeat the full experience.
+The server answers browser preflights with `Access-Control-Allow-Private-Network`, so the hosted GitHub Pages site can reach a detector on your own machine in Chromium browsers. Some browsers block HTTPS pages from calling `http://` endpoints. If that happens, run the app locally with `npm run dev`.
 
-## Playback and audio
+### API
 
-The app uses a deterministic **24-second transcript timeline**, a playback progress bar, and an animated illustrative waveform. Pausing stops the timeline; replay begins again at zero. The authenticity alert is a scripted event at eight seconds, not an inference from audio. No microphone input is requested, and the app does not record or analyze any voice.
+- `GET /health` returns `{status, engine, limits}`.
+- `POST /analyze` takes a 16-bit PCM WAV body (the browser converts any decodable format to 16 kHz mono WAV first) and returns `verdict`, `spoof_probability`, the per-window scores, `bonafide_score` (the official AASIST countermeasure score), the thresholds, the audio duration, the audible seconds and `processing_ms`.
 
-Optional narration uses the browser's Web Speech API and an original fictional script. No real individual's voice is cloned and no third-party recording is bundled. Available voices, timing, and speech availability depend on the browser and operating system. Narration may restart the current sentence after a pause and can be cut at a transcript boundary; it is an accessibility and demonstration aid, not the playback clock. Browser or operating-system speech services determine how that narration is produced.
+Audio is processed in memory and never written to disk, by either the browser or the server.
 
-The complete experience works with narration off or unavailable. Captions remain visible, and all decisions can be made without audio.
+### How results are interpreted
 
-## Illustrative financial model
+- `spoof_probability` is the mean softmax "spoof" output across windows. It is **uncalibrated**: not a probability of fraud.
+- **Potential synthetic speech:** mean ≥ 0.70 and at least 60% of windows above 0.5.
+- **Human-like / no elevated signal:** mean ≤ 0.30 and at most 40% of windows above 0.5.
+- **Inconclusive:** anything else, or less than one second of audible signal.
+- These thresholds are this prototype's own product choices, not operating points published by the model's authors.
 
-These values are editable scenario assumptions, **not measured results, guaranteed savings, or official NeuroCall pricing**.
+The UI shows the verdict, score, per-window bars, model time and round-trip time, the engine name and licence, a recommended verification action, and a reminder that **an offline file check is not live-call detection**. If no detector is connected, the result reads **Analysis unavailable**. Scores are never generated client-side, and files are never classified by name.
 
-| Assumption                                   |   Default |
-| -------------------------------------------- | --------: |
-| Monthly sensitive calls                      |    10,000 |
-| Successful relevant fraud incidents annually |         3 |
-| Estimated loss per incident                  | ₹2,17,284 |
-| Incremental prevention effectiveness         |       50% |
-| Proposed price per call check                |     ₹0.75 |
-| Additional annual operating costs            |   ₹60,000 |
+### Limitations (observed while building this)
 
-| Calculation                | Formula                                                 | Default result |
-| -------------------------- | ------------------------------------------------------- | -------------: |
-| Annual exposure            | Incidents × loss per incident                           |      ₹6,51,852 |
-| Potential losses avoided   | Exposure × effectiveness / 100                          |      ₹3,25,926 |
-| Annual implementation cost | Monthly calls × 12 × price per check + additional costs |      ₹1,50,000 |
-| Net annual benefit         | Potential losses avoided − annual cost                  |      ₹1,75,926 |
-| Projected ROI              | Net annual benefit / annual cost × 100                  |         117.3% |
+AASIST was trained on clean 2019 studio data and generalises poorly. On the bundled samples:
 
-Inputs must be finite and nonnegative; call and incident counts are whole numbers, and effectiveness is limited to 0–100%. ROI is shown as unavailable when annual cost is zero. Negative ROI is a valid result when modeled costs exceed modeled savings.
+| Sample | Model verdict | Mean spoof score |
+| --- | --- | --- |
+| A — eSpeak NG synthetic | synthetic | 1.00 |
+| B — LibriSpeech human, unprocessed 16 kHz WAV | human | 0.17 |
+| C — LibriSpeech human, degraded line | **synthetic (false positive)** | 0.89 |
 
-The model assumes every listed sensitive call receives one check. Prevention effectiveness represents the **incremental** prevention attributed to the added signal beyond existing controls. Actual pricing, integration effort, operating costs, effectiveness, false positives, and outcomes require an authorized evaluation.
+The same human clip scored "inconclusive" after MP3 encoding and "synthetic" after phone-line band-limiting. Expect false alarms on phone-quality, compressed or noisy audio, and missed detections on modern voice-cloning systems. The demo samples ship as uncompressed WAV for this reason. The Audio Lab shows the known demo label next to the model result so these disagreements stay visible. A production evaluation needs NeuroCall itself, or a current, independently validated model.
 
-## Implementation
+### Audio limits and consent
 
-- React and TypeScript with a shared reducer for the call state.
-- Vite for development and production builds.
-- Tailwind CSS, Lucide React icons, and locally bundled Inter and Space Grotesk fonts.
-- Pure calculator functions and a guarded simulation reducer, covered by Vitest.
-- Responsive layouts, keyboard-operable controls, transcript announcements, and reduced-motion styling.
+- Uploads: up to 10 MB and 60 s, in WAV, MP3, M4A, OGG and other formats the browser can decode.
+- Recordings: up to 30 s. Microphone permission states (waiting, blocked, unsupported) are handled.
+- Uploaded and recorded audio needs a consent confirmation before analysis. Use only audio you own or are authorised to use. Never record or clone anyone without consent.
 
-Main files:
+## Business Impact model
+
+All figures are illustrative assumptions, not industry statistics or official NeuroCall pricing. Defaults (Base case): 2,000 sensitive calls/month, ₹50 lakh average transaction, 4 attempts/year, 25% success under existing controls, 20% firm loss share, ₹1 lakh investigation per incident, 50% incremental prevention, ₹5 per check, ₹1 lakh operating costs, 1% false-alert rate, ₹250 per false alert.
 
 ```text
-src/App.tsx                         Main experience and playback controls
-src/components/ImpactCalculator.tsx Interactive financial assumptions and results
-src/lib/simulation.ts               Timeline, transcript, and simulation reducer
-src/lib/impact.ts                   Financial calculations and currency formatting
-src/lib/*.test.ts                   Unit tests
+Annual calls             = monthly calls × 12
+Expected incidents       = attempts × success rate
+Client exposure          = incidents × average transaction        (client's potential loss)
+Firm exposure / incident = transaction × firm share + investigation
+Annual firm exposure     = incidents × firm exposure / incident
+Losses avoided           = annual firm exposure × prevention effectiveness
+Detection cost           = annual calls × price per check
+False-alert cost         = (annual calls − attempts) × false-alert rate × verification cost
+Total cost               = detection + false-alert + operating costs
+Net benefit              = losses avoided − total cost
+ROI                      = net benefit ÷ total cost × 100           (N/A when cost is ₹0)
+Break-even price/check   = (losses avoided − false-alert cost − operating costs) ÷ annual calls
 ```
+
+The base case gives losses avoided of ₹5,50,000, total cost of ₹2,79,990, net benefit of ₹2,70,010, ROI of 96.4% and a break-even price of ₹16.25 per check. The Conservative preset is deliberately unviable (ROI −86.7%), and the UI says so. Prevention effectiveness is never derived from detection confidence or benchmark accuracy.
+
+## Project structure
+
+```text
+src/App.tsx                          Four-view shell, reset, pilot CTA
+src/components/Overview.tsx          Landing view
+src/components/ExperienceLab.tsx     RM workspace, cockpit, timeline, comparison
+src/components/AudioLab.tsx          Sample / upload / record, detector connection, results
+src/components/ImpactCalculator.tsx  ROI model UI, presets, ledger, sensitivity chart
+src/components/audioUi.tsx           Real-sample waveform, live analyser scope, player hook
+src/lib/scenarios.ts                 Fictional scenario data and scripted signals
+src/lib/caseFlow.ts                  Case reducer and outcomes
+src/lib/impact.ts                    ROI model and presets
+src/lib/audio.ts                     Decoding, peaks, WAV encoding, limits, detector client
+public/audio/                        Demo call audio (16 kHz mono WAV)
+detector/                            AASIST detector service (Python)
+```
+
+## Audio credits
+
+- Scenario B: LibriSpeech SLR12, *The Ashiel Mystery*, read by Garth Comira. CC BY 4.0, via [librosa/data](https://github.com/librosa/data).
+- Scenario C: LibriSpeech SLR12, *The Age of Chivalry*, read by Anders Lankford. CC BY 4.0. Degraded with ffmpeg (band-limit, bit-crush, noise, dropouts).
+- Scenario A: synthesised with [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0 engine; the generated audio is the output of this project's own script). No real person's voice was cloned.
 
 ## Deployment
 
-The public app is hosted at [https://kazuto0.github.io/clonetrap/](https://kazuto0.github.io/clonetrap/). The repository's **Settings → Pages → Build and deployment → Source** must be set to **GitHub Actions**, rather than deployment from a branch.
-
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on pushes to `main` and can also be started manually from the Actions tab. It installs the locked dependencies, runs all tests, type-checks and builds the app, uploads `dist/` as a Pages artifact, and deploys that artifact using GitHub's official Pages actions. A failing test or build prevents deployment. The `github-pages` environment records the deployment and its live URL.
-
-The build job has read-only repository access. Only the deployment job receives Pages deployment and OpenID Connect permissions; no personal access token or repository secret is required.
-
-For another static host, run `npm run build` and publish the **contents of `dist/`**. Vite uses `base: './'`, so bundled asset URLs work at the repository subpath. Navigation uses page anchors and needs no server rewrites. Serve the build over HTTP(S), rather than opening `dist/index.html` directly with a `file://` URL.
-
-## Scope and limitations
-
-This prototype demonstrates an agent workflow; it cannot assess a real caller, authenticate a customer, detect a voice clone, issue a SIM, or contact a fraud team. The waveform is decorative, all alerts are deterministic, and incident updates exist only in React memory. Refreshing the page resets the experience. There is no persistence or analytics.
-
-Any real NeuroCall integration would require authorization, supported call-stream access, appropriate privacy controls, and independently validated operational behavior. Existing identity verification and telecom security policies remain necessary.
+Pushes to `main` run `.github/workflows/deploy.yml`, which installs, tests, builds and publishes `dist/` to GitHub Pages. **Settings → Pages → Source** must be set to **GitHub Actions**. The Python detector is not deployed to GitHub Pages; run it locally or on your own host.
